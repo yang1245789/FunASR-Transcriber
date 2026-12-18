@@ -41,6 +41,12 @@ models/Qwen/
 # User configuration (contains personal preferences)
 config.json
 
+# 字幕工厂运行状态（任务队列、判定缓存、用户自定义规则）
+subfactory_state.db
+subfactory_state.db-wal
+subfactory_state.db-shm
+subfactory_rules.json
+
 # IDE and editor files
 .vscode/
 .idea/
