@@ -24,7 +24,7 @@ try:
                                  QDialog, QDialogButtonBox, QFormLayout, QGroupBox,
                                  QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget,
                                  QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
-                                 QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+                                 QPushButton, QScrollArea, QSpinBox, QTableWidget, QTableWidgetItem,
                                  QTabWidget, QVBoxLayout, QWidget)
 except ImportError as exc:  # noqa: BLE001
     sys.stderr.write(f"缺少 PyQt6，请先运行 启动器.bat 装好依赖: {exc}\n")
@@ -66,11 +66,21 @@ JOB_LABELS = {
 
 def fmt_duration(seconds):
     seconds = int(seconds or 0)
+    if seconds <= 0:
+        return "—"
     hours, rem = divmod(seconds, 3600)
     minutes, secs = divmod(rem, 60)
     if hours:
         return f"{hours}:{minutes:02d}:{secs:02d}"
     return f"{minutes:02d}:{secs:02d}"
+
+
+def wrap_scroll(widget):
+    """把内容页放进滚动区，避免窗口不够高时底部控件被截断。"""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setWidget(widget)
+    return area
 
 
 def fmt_size(num):
@@ -405,8 +415,10 @@ class MainWindow(QMainWindow):
         asr_buttons.addWidget(check_button)
         asr_buttons.addStretch(1)
         asr_form.addRow(asr_buttons)
-        self.asr_status = QLabel("未自检")
-        self.asr_status.setWordWrap(True)
+        self.asr_status = QPlainTextEdit("未自检")
+        self.asr_status.setReadOnly(True)
+        self.asr_status.setMinimumHeight(96)
+        self.asr_status.setMaximumHeight(140)
         asr_form.addRow("状态", self.asr_status)
         layout.addWidget(asr_box)
 
@@ -414,7 +426,7 @@ class MainWindow(QMainWindow):
         save_button.clicked.connect(self.save_connection_tab)
         layout.addWidget(save_button)
         layout.addStretch(1)
-        return page
+        return wrap_scroll(page)
 
     def _fill_asr_models(self):
         self.asr_model.clear()
@@ -530,7 +542,9 @@ class MainWindow(QMainWindow):
                 self.llm_status.setText("没有探测到可用后端（确认 LM Studio 已启动并开启服务）")
                 return
             for backend in backends:
-                self.llm_backend.addItem(f"{backend['name']} ({backend['base_url']})", backend)
+                label = (f"{backend['name']} ({backend['base_url']})"
+                         if backend["name"] != backend["base_url"] else backend["base_url"])
+                self.llm_backend.addItem(label, backend)
             saved = self.settings["llm"]["base_url"]
             for i, backend in enumerate(backends):
                 if backend["base_url"] == saved:
@@ -543,7 +557,7 @@ class MainWindow(QMainWindow):
         self.run_task(work, done, lambda m: self.llm_status.setText("探测失败: " + m))
 
     def check_asr(self):
-        self.asr_status.setText("自检中…")
+        self.asr_status.setPlainText("自检中…")
         script = os.path.join(APP_DIR, "subtitle_batch.py")
 
         def work():
@@ -555,19 +569,23 @@ class MainWindow(QMainWindow):
         def done(text):
             try:
                 data = json.loads(text)
-                summary = [f"torch: {data.get('torch')}", f"CUDA: {data.get('cuda')}"]
+                cuda = data.get("cuda")
+                cuda_text = "可用" if cuda else ("不可用" if cuda is not None else "未检测（torch 未安装）")
+                summary = [f"torch: {data.get('torch')}", f"CUDA: {cuda_text}"]
                 if data.get("gpu"):
                     summary.append(f"GPU: {data['gpu']}")
                 summary.append("模型目录: " + str(data.get("model_dir")))
                 models = data.get("models")
-                summary.append("已下载模型: " + ("、".join(models) if isinstance(models, list)
-                                                 else str(models)))
-                self.asr_status.setText("\n".join(summary))
+                if isinstance(models, list):
+                    summary.append("已下载模型: " + ("、".join(models) if models else "无"))
+                else:
+                    summary.append("已下载模型: " + str(models))
+                self.asr_status.setPlainText("\n".join(summary))
             except json.JSONDecodeError:
-                self.asr_status.setText(text.strip()[:500])
+                self.asr_status.setPlainText(text.strip()[:500])
             self.log("ASR 自检:\n" + text.strip())
 
-        self.run_task(work, done, lambda m: self.asr_status.setText("自检失败: " + m))
+        self.run_task(work, done, lambda m: self.asr_status.setPlainText("自检失败: " + m))
 
     # ---------- 扫描页 ----------
 
@@ -623,8 +641,8 @@ class MainWindow(QMainWindow):
         for text, slot in (("选中项加入队列", self.queue_selected),
                            ("全部「需转写」加入队列", self.queue_all_needed),
                            ("强制转写", lambda: self.set_override(D.OVERRIDE_FORCE_TRANSCRIBE)),
-                           ("强制跳过", lambda: self.set_override(D.OVERRIDE_FORCE_SKIP)),
-                           ("清除覆盖", lambda: self.set_override(""))):
+                           ("强制跳过（不转写）", lambda: self.set_override(D.OVERRIDE_FORCE_SKIP)),
+                           ("清除人工覆盖", lambda: self.set_override(""))):
             button = QPushButton(text)
             button.clicked.connect(slot)
             buttons.addWidget(button)
@@ -791,7 +809,7 @@ class MainWindow(QMainWindow):
         self.start_button = QPushButton("开始处理队列")
         self.start_button.clicked.connect(self.start_jobs)
         buttons.addWidget(self.start_button)
-        self.stop_button = QPushButton("停止")
+        self.stop_button = QPushButton("停止（跑完当前文件后）")
         self.stop_button.setEnabled(False)
         self.stop_button.clicked.connect(self.stop_jobs)
         buttons.addWidget(self.stop_button)
@@ -811,7 +829,7 @@ class MainWindow(QMainWindow):
                 job["path"],
                 JOB_LABELS.get(job["status"], job["status"]),
                 job["stage"],
-                f"{job['progress'] * 100:.0f}%",
+                "—" if job["status"] == JOB_SKIPPED else f"{job['progress'] * 100:.0f}%",
                 job["error"] or job["message"],
             ]
             for col, value in enumerate(values):
@@ -882,7 +900,8 @@ class MainWindow(QMainWindow):
                                         lang=asr.get("lang", "auto"),
                                         use_itn=asr.get("use_itn", True),
                                         vad_max=asr.get("vad_max", 30000),
-                                        logger=self.log)
+                                        logger=self.log,
+                                        script=os.environ.get("SUBFACTORY_ASR_SCRIPT") or None)
         pipeline = Pipeline(self.client(), self.rules, self.store,
                             asr_runner=self.asr_worker.run, logger=self.log)
         self.job_worker = JobWorker(pipeline, self.store, options, self)
@@ -997,9 +1016,17 @@ class MainWindow(QMainWindow):
         save_button.clicked.connect(self.save_output_tab)
         layout.addWidget(save_button)
         layout.addStretch(1)
-        return page
+        return wrap_scroll(page)
 
     def save_output_tab(self):
+        self._save_output_and_rules()
+        self.log("全部设置已保存（含输出、流程开关与判定规则；重新扫描后生效）")
+
+    def save_rules(self):
+        self._save_output_and_rules()
+        self.log("规则与全部设置已保存（重新扫描后生效）")
+
+    def _save_output_and_rules(self):
         self.settings["output"] = {
             "bilingual": self.out_bilingual.isChecked(),
             "overwrite": self.out_overwrite.isChecked(),
@@ -1011,9 +1038,6 @@ class MainWindow(QMainWindow):
             key: box.isChecked() for key, box in self.feat_toggles.items()
         }
         self.save_settings()
-        self.log("输出与流程开关已保存")
-
-    def save_rules(self):
         self.rules.data["min_size_mb"] = self.rule_min_size.value()
         for key, box in self.rule_toggles.items():
             self.rules.data[key] = box.isChecked()
@@ -1021,7 +1045,6 @@ class MainWindow(QMainWindow):
         self.rules.data["name_mark_patterns"] = marks
         self.rules._mark_cache = None
         self.rules.save()
-        self.log("规则已保存，重新扫描后生效")
 
     def reset_rules(self):
         self.rules = Rules(json.loads(json.dumps(DEFAULT_RULES)))

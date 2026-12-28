@@ -25,6 +25,9 @@ JOB_SKIPPED = "skipped"
 
 
 def default_db_path():
+    override = os.environ.get("SUBFACTORY_DB")
+    if override:
+        return override
     app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(app_dir, DEFAULT_DB_NAME)
 

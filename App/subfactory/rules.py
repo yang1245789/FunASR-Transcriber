@@ -65,6 +65,9 @@ _RULES_FILENAME = "subfactory_rules.json"
 
 
 def default_rules_path():
+    override = os.environ.get("SUBFACTORY_RULES")
+    if override:
+        return override
     app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(app_dir, _RULES_FILENAME)
 

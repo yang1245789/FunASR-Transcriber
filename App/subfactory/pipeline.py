@@ -328,7 +328,8 @@ class Pipeline:
         status = {STATUS_DONE: JOB_DONE, STATUS_SKIPPED: JOB_SKIPPED,
                   STATUS_FAILED: JOB_FAILED}.get(result.status, JOB_FAILED)
         self.store.update_job(
-            job_id, status=status, stage="", progress=1.0 if status != JOB_FAILED else 0.0,
+            job_id, status=status, stage="",
+            progress=1.0 if status == JOB_DONE else 0.0,
             message=result.message, error=result.error, srt=result.srt,
             segments=result.segments)
         return result
